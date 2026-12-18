@@ -1,0 +1,35 @@
+# Project Singularity
+
+Open Singularity.html directly in a modern WebGL 2 browser. It contains Three.js, the shaders and the entire application. No internet connection or build step is needed.
+
+## VS Code
+
+1. Extract the source ZIP and open its folder in VS Code.
+2. With Node.js installed, open Terminal → New Terminal and run `node server.cjs`.
+3. Visit http://127.0.0.1:8743/ and refresh after edits. If the preview is already running, use the existing server or change the port in server.cjs. Stop a terminal server with Ctrl+C.
+4. Run `node build.cjs` to regenerate the standalone Singularity.html after editing. The developer server serves index.html directly.
+
+## Explore
+
+Drag to orbit, right-drag to pan, scroll or pinch to zoom. Double-click an object to follow it. Use WASD and Q/E to translate, Shift for boost, Space to pause, R to reset, F for fullscreen, C for cinematic, H for interface visibility and Escape to return to orbit. On touch screens tap the cinematic view to exit.
+
+The Orbit menu contains the flight and physics sequences. Spawn object offers an orbital launch or a drag gesture. Drag from the starting position toward the desired velocity. The camera icon exports the canvas without the interface or audio. Select the aspect ratio before recording. Click Stop & download when finished. Recordings are held in memory until stopped. Video support and format depend on the browser.
+
+## Implementation
+
+- space.js integrates u″ = 1.5u² − u for u = Rₛ/r with fourth-order Runge–Kutta steps of 12/639 radians. A nonuniform 3072 × 640 lookup texture stores reciprocal radius and deflection. The fragment shader samples successive crossings of the equatorial plane and evaluates turbulent thermal emission. A half-float framebuffer where supported feeds multiscale bloom, a filmic curve and grain.
+- objects.js runs test bodies, velocity Verlet integration, path previews, particle orbits and debris. The trajectory uses a coarser step than the simulation. The central force ignores interactions between bodies. Escape speed is √2 times Newtonian circular speed. Tidal stretching, particle bursts and absorption are illustrative. Light tracers are constant-speed visual guides separate from the background ray solver.
+- main.js handles rendering, camera, interface, sonification and exports. Quality sets a resolution ceiling and measured frame rate adjusts pixel count. Real speed varies by hardware. The unsupported hardware fallback provides a compatibility message.
+
+## Scope
+
+This is an artistic simulation. The exterior metric is Schwarzschild. Spin modifies disk appearance and motion without Kerr frame dragging. The camera offset, redshift, Doppler intensity and near-horizon view are approximate. At grazing angles the shader integrates a Gaussian plasma layer with 20 depth samples. The main disk uses a turbulent sheet with approximate circular-flow Doppler transfer and an analytic photon ring. Star filtering follows the local lens distortion. The optional magnetic field is schematic. Sky objects are procedural. Nearby meshes are rendered separately without lensing. The angular lookup has finite resolution near the critical impact parameter.
+
+Mass uses a compressed logarithmic scene scale. The simulation runs in scaled time with a visual gravity multiplier. Telemetry uses SI constants for physical radii and unmodified Schwarzschild scales. The clock comparison uses stationary observers and excludes velocity effects. Preset spin and color temperatures are illustrative. No scientific inference should be drawn from the animation.
+
+## Browser smoke test
+
+Run `npm ci` for the optional test and formatting dependencies. Run `node verify.cjs` after building. This test defaults to Windows Brave. Set BROWSER_PATH to another Chromium executable if required. It writes preview.jpg and mobile.jpg and checks for browser errors and download events.
+
+Three.js r180 is bundled under the MIT license in vendor/LICENSE.
+

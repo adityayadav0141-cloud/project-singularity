@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Project Singularity</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+    <div id="hud">
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 48 48">
+            <circle cx="24" cy="24" r="15" />
+            <circle cx="24" cy="24" r="11" stroke-dasharray="45 27" />
+            <ellipse
+              cx="24"
+              cy="24"
+              rx="25"
+              ry="5"
+              transform="rotate(-32 24 24)"
+            />
+          </svg>
+          <div>
+            PROJECT <b>SINGULARITY</b
+            ><small>REAL-TIME RELATIVISTIC SIMULATOR</small>
+          </div>
+        </div>
+        <nav>
+          <span id="fps"></span><span id="time"></span
+          ><button id="quality"></button
+          ><button id="audio" title="Sound"></button
+          ><button id="full" title="Fullscreen · F"></button>
+        </nav>
+      </header>
+      <section id="data">
+        <h4><i></i> LIVE TELEMETRY</h4>
+        <strong id="name"></strong>
+        <div id="readings"></div>
+      </section>
+      <aside class="glass">
+        <button data-page="Parameters" title="Parameters"></button
+        ><button data-page="Science" title="Science mode"></button
+        ><button data-page="Capture" title="Capture"></button
+        ><button data-page="Controls" title="Controls"></button>
+      </aside>
+      <div id="dock" class="glass">
+        <button data-page="Experiences"></button><em></em
+        ><button id="pause" title="Pause · Space"></button
+        ><button id="reset" title="Reset camera · R"></button><em></em
+        ><button data-page="Launch" class="gold"></button>
+      </div>
+      <footer>
+        <svg id="axes" viewBox="-54 -54 108 108"></svg
+        ><button id="hide">H &nbsp; HIDE UI</button>
+      </footer>
+      <article class="glass" hidden>
+        <h3></h3>
+        <div id="contents"></div>
+      </article>
+      <div id="clock"></div>
+      <div id="toast"></div>
+    </div>
+    <div id="intro">PROJECT <b>SINGULARITY</b></div>
+    <button id="skip">SKIP INTRO &nbsp; →</button
+    ><button id="back" hidden>Show UI</button>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "scripts": {
+    "start": "node server.cjs",
+    "build": "node build.cjs",
+    "test": "node verify.cjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "three": "^0.180.0"
+  }
+}

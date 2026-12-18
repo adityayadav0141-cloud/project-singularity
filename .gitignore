@@ -1,0 +1,6 @@
+node_modules/
+*.zip
+mobile.jpg
+preview.jpg
+.env*
+*.log
