@@ -10,7 +10,7 @@ if (!canvas.getContext("webgl2")) {
     "<h2>WebGL 2 unavailable</h2>Enable hardware acceleration or open this experience in a WebGL 2 browser.";
   throw Error("No WebGL2");
 }
-const renderer = new T.WebGLRenderer({ canvas, preserveDrawingBuffer: true }),
+const renderer = new T.WebGLRenderer({ canvas }),
   scene = new T.Scene(),
   cam = new T.PerspectiveCamera(38, 1, 0.02, 400),
   render = space(renderer, scene);
@@ -108,14 +108,19 @@ function modeLabel() {
 modeLabel();
 let ac,
   gain,
+  rumble,
+  recordBus,
+  recordStart,
   hum,
   on = false;
-function tone(hz, vol, seconds) {
+function tone(hz, vol, seconds, pan = 0) {
   let o = ac.createOscillator(),
     g = ac.createGain();
   o.frequency.value = hz;
   g.gain.value = vol;
-  o.connect(g).connect(gain);
+  const stereo = ac.createStereoPanner();
+  stereo.pan.value = pan;
+  o.connect(g).connect(stereo).connect(gain);
   o.start();
   if (seconds) {
     o.frequency.exponentialRampToValueAtTime(23, ac.currentTime + seconds);
@@ -129,20 +134,47 @@ id("audio").onclick = () => {
     ac = new AudioContext();
     gain = ac.createGain();
     gain.gain.value = 0;
-    gain.connect(ac.destination);
+    const limiter = ac.createDynamicsCompressor();
+    limiter.threshold.value = -10;
+    limiter.ratio.value = 6;
+    gain.connect(limiter).connect(ac.destination);
+    recordBus = ac.createMediaStreamDestination();
+    limiter.connect(recordBus);
+    const noise = ac.createBufferSource(),
+      bed = ac.createGain();
+    noise.buffer = ac.createBuffer(2, ac.sampleRate * 5, ac.sampleRate);
+    for (let channel = 0; channel < 2; channel++) {
+      const samples = noise.buffer.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++)
+        samples[i] = Math.random() * 2 - 1;
+    }
+    rumble = ac.createBiquadFilter();
+    rumble.type = "lowpass";
+    rumble.frequency.value = 95;
+    bed.gain.value = 0.48;
+    noise.loop = true;
+    noise.connect(rumble).connect(bed).connect(gain);
+    noise.start();
     hum = tone(36, 0.35);
-    tone(55, 0.16);
-    tone(55.24, 0.13);
+    tone(55, 0.16, 0, -0.6);
+    tone(55.24, 0.13, 0, 0.6);
     tone(110.3, 0.04);
     tone(164.8, 0.025);
   }
   ac.resume();
   on = !on;
+  id("audio").setAttribute("aria-pressed", String(on));
   gain.gain.setTargetAtTime(on ? p.volume : 0, ac.currentTime, 0.2);
   id("audio").innerHTML = icon(on ? "sound" : "audio");
 };
-let sim = objects(scene, cam, p, () => {
-  if (on) tone(160, 0.74, 1.5);
+let sim = objects(scene, cam, p, (pos, breakup) => {
+  if (on)
+    tone(
+      breakup ? 215 : 112,
+      0.68,
+      breakup ? 0.95 : 1.75,
+      T.MathUtils.clamp(pos.clone().project(cam).x, -1, 1),
+    );
 });
 let yaw = 0,
   pitch = 0.105,
@@ -459,7 +491,10 @@ function panel(which) {
         resize();
       } else panel(page);
     });
-    el("p", "Exports include the simulation only.");
+    el(
+      "p",
+      "UI-free capture. Enable sound before recording to include the synthesized soundtrack.",
+    );
     button("Save PNG · 3840 px", shot);
     button(rec ? "Stop & download" : "Record video", record);
   }
@@ -472,6 +507,7 @@ function save(url, file) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 function shot() {
+  if (rec) return notice("Finish the recording before exporting a still.");
   let a = cam.aspect;
   renderer.setSize(
     Math.round(3840 * Math.min(a, 1)),
@@ -479,37 +515,81 @@ function shot() {
     false,
   );
   draw();
-  canvas.toBlob((b) => save(URL.createObjectURL(b), "png"));
+  canvas.toBlob((b) =>
+    b ? save(URL.createObjectURL(b), "png") : notice("PNG export failed"),
+  );
   resize();
 }
+id("recording").onclick = record;
+let stopRequested = false,
+  encoded = 0;
 function record() {
   if (rec) {
-    rec.stop();
+    if (rec.state === "inactive" || stopRequested) return;
+    stopRequested = true;
+    id("recording").textContent = "Finishing…";
+    if (encoded > 1024) rec.stop();
+    else {
+      const pending = rec;
+      setTimeout(() => {
+        if (rec === pending && pending.state === "recording") pending.stop();
+      }, 8000);
+    }
     return;
   }
   if (!window.MediaRecorder || !canvas.captureStream)
     return notice("Recording unavailable in this browser");
   let chunks = [],
     stream = canvas.captureStream(30);
-  rec = new MediaRecorder(stream, { videoBitsPerSecond: 12000000 });
-  rec.ondataavailable = (e) => chunks.push(e.data);
+  if (on) stream.addTrack(recordBus.stream.getAudioTracks()[0].clone());
+  stopRequested = false;
+  encoded = 0;
+  try {
+    rec = new MediaRecorder(stream, { videoBitsPerSecond: 12000000 });
+    rec.start(350);
+  } catch {
+    stream.getTracks().forEach((track) => track.stop());
+    rec = null;
+    return notice("This browser could not start recording.");
+  }
+  rec.ondataavailable = (e) => {
+    chunks.push(e.data);
+    encoded += e.data.size;
+    if (stopRequested && encoded > 1024 && rec.state === "recording")
+      rec.stop();
+  };
   rec.onstop = () => {
-    save(
-      URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })),
-      rec.mimeType.includes("mp4") ? "mp4" : "webm",
-    );
+    if (encoded > 1024)
+      save(
+        URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })),
+        rec.mimeType.includes("mp4") ? "mp4" : "webm",
+      );
+    else notice("No frames encoded. Try a lower graphics quality.");
     stream.getTracks().forEach((t) => t.stop());
     rec = null;
+    id("recording").hidden = true;
     resize();
     if (page === "Capture") panel(page);
   };
-  rec.start();
+  recordStart = performance.now();
+  id("recording").textContent = "● REC  00:00";
+  id("recording").hidden = false;
   panel(page);
 }
 
 let pointers = new Map(),
   start,
+  tapEligible = false,
   prevTap = 0;
+function pan(dx, dy) {
+  following = null;
+  const distance = mode === "Free exploration" ? 12 : d;
+  const units =
+    (2 * distance * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
+  target.add(
+    new V(-dx, dy, 0).applyQuaternion(cam.quaternion).multiplyScalar(units),
+  );
+}
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (hidden && mode === "Cinematic" && e.pointerType === "touch") {
@@ -518,27 +598,43 @@ canvas.onpointerdown = (e) => {
   }
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, e);
+  tapEligible = pointers.size === 1;
   start = e;
 };
 canvas.onpointermove = (e) => {
   let old = pointers.get(e.pointerId);
   if (!old) return;
+  if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 7)
+    tapEligible = false;
   pointers.set(e.pointerId, e);
-  if (launch) return;
+  if (launch) {
+    const dx = e.clientX - start.clientX,
+      dy = e.clientY - start.clientY;
+    id("aim").hidden = false;
+    Object.assign(id("aim").style, {
+      left: start.clientX + "px",
+      top: start.clientY + "px",
+      width: Math.hypot(dx, dy) + "px",
+      transform: "rotate(" + Math.atan2(dy, dx) + "rad)",
+    });
+    return;
+  }
   let dx = e.clientX - old.clientX,
     dy = e.clientY - old.clientY;
   if (pointers.size === 2) {
     let other = [...pointers.values()].find((q) => q !== e),
       dist = (q) =>
         Math.hypot(other.clientX - q.clientX, other.clientY - q.clientY);
-    td *= dist(old) / Math.max(1, dist(e));
+    pan(dx * 0.5, dy * 0.5);
+    const ratio = Math.max(1, dist(old)) / Math.max(1, dist(e));
+    if (mode === "Free exploration")
+      target.addScaledVector(
+        cam.getWorldDirection(new V()),
+        -10 * Math.log(ratio),
+      );
+    else td *= ratio;
   } else if (e.buttons === 2) {
-    following = null;
-    target.add(
-      new V(-dx, dy, 0)
-        .applyQuaternion(cam.quaternion)
-        .multiplyScalar(d / canvas.clientHeight),
-    );
+    pan(dx, dy);
   } else {
     ty -= dx * 0.005;
     tp = T.MathUtils.clamp(tp + dy * 0.005, -1.55, 1.55);
@@ -557,18 +653,27 @@ function pick(e) {
   return picker.ray.at(cam.position.length(), new V());
 }
 canvas.onpointerup = (e) => {
+  id("aim").hidden = true;
   pointers.delete(e.pointerId);
   if (launch) {
     let x = pick(start),
       v = pick(e).sub(x).multiplyScalar(0.28);
     if (v.length() > 0.01) sim.spawn(p.kind, x, v);
     launch = false;
-  } else if (e.pointerType === "touch" && performance.now() - prevTap < 320)
+  } else if (
+    tapEligible &&
+    e.pointerType === "touch" &&
+    performance.now() - prevTap < 320
+  )
     canvas.ondblclick(e);
-  prevTap = performance.now();
+  prevTap = tapEligible ? performance.now() : 0;
 };
-canvas.onpointercancel = (e) => pointers.delete(e.pointerId);
+canvas.onpointercancel = (e) => {
+  pointers.delete(e.pointerId);
+  id("aim").hidden = true;
+};
 canvas.ondblclick = (e) => {
+  if (mode === "Free exploration") choose("Orbit");
   pick(e);
   following = picker.intersectObjects(sim.bodies.map((b) => b.mesh))[0]?.object;
   if (!following) target.setScalar(0);
@@ -592,6 +697,7 @@ window.onkeydown = (e) => {
   if (e.code === "KeyH") hide();
   if (e.code === "KeyC") mode === "Cinematic" ? hide() : choose("Cinematic");
   if (e.code === "Escape") {
+    id("aim").hidden = true;
     if (hidden) hide();
     panel("");
     launch = false;
@@ -611,12 +717,26 @@ function resize() {
     h = w / a;
   canvas.style.width = w + "px";
   canvas.style.height = h + "px";
-  if (rec) return;
+  if (rec) {
+    const lockedWidth = Math.min(innerWidth, innerHeight * cam.aspect);
+    canvas.style.width = lockedWidth + "px";
+    canvas.style.height = lockedWidth / cam.aspect + "px";
+    return;
+  }
   cam.aspect = a;
   let ratio =
     [0.65, 0.85, 1, Math.min(2, Math.max(1.25, devicePixelRatio))][p.quality] *
     adapt;
-  renderer.setSize(Math.round(w * ratio), Math.round(h * ratio), false);
+  ratio = Math.min(
+    ratio,
+    Math.sqrt(8300000 / (w * h)),
+    renderer.capabilities.maxTextureSize / Math.max(w, h),
+  );
+  renderer.setSize(
+    Math.max(1, Math.round(w * ratio)),
+    Math.max(1, Math.round(h * ratio)),
+    false,
+  );
 }
 window.onresize = resize;
 resize();
@@ -644,6 +764,10 @@ function draw() {
   });
 }
 function telemetry() {
+  if (rec && !stopRequested)
+    id("recording").textContent =
+      "● REC  " +
+      new Date(performance.now() - recordStart).toISOString().slice(14, 19);
   id("name").textContent = preset;
   let a = stats();
   id("readings").innerHTML = rows(a, 4);
@@ -707,9 +831,13 @@ function tick(now) {
   p.rot += dt * p.speed * (1 + p.spin);
   if (mode === "Auto orbit") ty += dt * 0.065;
   if (mode === "Cinematic" || mode === "Flyby") {
-    ty += dt * (mode === "Flyby" ? 0.24 : 0.074);
-    tp = 0.19 + 0.34 * Math.sin(age * 0.24);
-    td = 20 + Math.sin(age * 0.33) * (mode === "Flyby" ? 11 : 5);
+    const fly = mode === "Flyby";
+    td = 20 - (fly ? 11 : 5) * Math.sin(age * (fly ? 0.33 : 0.14));
+    ty += dt * (fly ? 0.11 : 0.058) * (20 / td) ** 2;
+    tp =
+      0.18 +
+      0.31 * Math.sin(age * (fly ? 0.24 : 0.115)) +
+      0.045 * Math.sin(age * 0.39);
   }
   if (mode === "Fall into black hole") {
     td = p.scale * (1.03 + 21 * Math.exp(-age * 0.38));
@@ -745,6 +873,12 @@ function tick(now) {
   cam.updateMatrixWorld();
   let dist = cam.position.length() / p.scale;
   nearClock += dt * Math.sqrt(Math.max(0, 1 - 1 / dist));
+  if (rumble && on)
+    rumble.frequency.setTargetAtTime(
+      86 + 420 / Math.max(1, dist),
+      ac.currentTime,
+      0.25,
+    );
   if (hum)
     hum.frequency.setTargetAtTime(
       33 + 65 / Math.max(1, dist),

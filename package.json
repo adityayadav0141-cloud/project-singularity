@@ -1,9 +1,10 @@
 {
   "private": true,
+  "type": "module",
   "scripts": {
     "start": "node server.cjs",
     "build": "node build.cjs",
-    "test": "node verify.cjs"
+    "test": "node build.cjs && node physics-test.mjs && node verify.cjs"
   },
   "dependencies": {
     "playwright-core": "^1.66.1",

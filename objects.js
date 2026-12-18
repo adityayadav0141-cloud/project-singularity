@@ -85,9 +85,45 @@ fade=smoothstep(.15,3.,dot(normalize(cameraPosition),v))*pow(1.-position.x,1.3)*
       group.add(m);
     }
   }
+  // Sparse foreground dust provides parallax on lateral camera moves.
+  const motes = new Float32Array(7200);
+  for (let i = 0; i < motes.length; i += 3)
+    tmp.position
+      .randomDirection()
+      .multiplyScalar(18 + rand() * 63)
+      .toArray(motes, i);
+  const dustCloud = new T.Points(
+    new T.BufferGeometry().setAttribute(
+      "position",
+      new T.BufferAttribute(motes, 3),
+    ),
+    new T.PointsMaterial({
+      color: 0xbad4ff,
+      size: 0.027,
+      transparent: true,
+      opacity: 0.052,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    }),
+  );
+  scene.add(dustCloud);
+  const trail = new T.BufferGeometry().setFromPoints([
+    new V(),
+    new V(0.22, 0.071, 0),
+    new V(3, 0.965, 0),
+  ]);
+  trail.setAttribute(
+    "color",
+    new T.Float32BufferAttribute([2, 2.6, 3, 0.36, 0.64, 1, 0, 0, 0], 3),
+  );
   let meteor = new T.Line(
-    new T.BufferGeometry().setFromPoints([new V(), new V(2, 0.65, 0)]),
-    new T.LineBasicMaterial({ color: 0xbfeaff }),
+    trail,
+    new T.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    }),
   );
   scene.add(meteor);
   const colors = [
@@ -155,7 +191,10 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
       new V(Math.sin(a), 0, Math.cos(a))
         .applyAxisAngle(new V(0, 0, 1), -Math.atan(0.17))
         .multiplyScalar(p.velocity * Math.sqrt(p.mu / R));
-    if (i === 6) v.normalize().multiplyScalar(2.8);
+    if (i === 6) {
+      if (!v.lengthSq()) v.set(Math.sin(a), 0, Math.cos(a));
+      v.setLength(2.8);
+    }
     let line = new T.Line(
       new T.BufferGeometry().setAttribute(
         "position",
@@ -187,7 +226,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
     b.mesh.material.dispose();
     bodies.splice(bodies.indexOf(b), 1);
   }
-  function burst(pos, color) {
+  function burst(pos, color, body) {
     let g = new T.BufferGeometry(),
       a = new Float32Array(1800);
     for (let i = 0; i < a.length; i += 3)
@@ -202,10 +241,38 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
         blending: T.AdditiveBlending,
       }),
     );
-    m.position.copy(pos);
+    if (body) {
+      // Fragments inherit the parent's momentum plus differential tidal
+      // velocity along the local radial direction.
+      const speeds = new Float32Array(a.length),
+        radial = pos.clone().normalize();
+      for (let i = 0; i < a.length; i += 3) {
+        x.fromArray(a, i);
+        const offset = x.dot(radial);
+        v.copy(body.v)
+          .addScaledVector(x, 0.19)
+          .addScaledVector(radial, offset * 0.82)
+          .toArray(speeds, i);
+        x.multiplyScalar(body.r)
+          .addScaledVector(radial, offset * body.r)
+          .add(pos)
+          .toArray(a, i);
+      }
+      m.userData.speeds = speeds;
+      m.frustumCulled = false;
+      m.material.size = 0.038;
+    } else m.position.copy(pos);
+    m.material.depthWrite = false;
     scene.add(m);
     flashes.push(m);
-    impact();
+    impact(pos, !!body);
+  }
+  function retire(j) {
+    const m = flashes[j];
+    scene.remove(m);
+    m.material.dispose();
+    m.geometry.dispose();
+    flashes.splice(j, 1);
   }
   const acc = new V(),
     x = new V(),
@@ -232,8 +299,18 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
         m.children[i].position.set(r * Math.cos(a), 0, r * Math.sin(a));
       }
     });
-    meteor.visible = t % 13 < 2.4;
-    meteor.position.set(32 - (t % 13) * 28, 18 - (t % 13) * 9, -31);
+    dustCloud.rotation.y = t * 0.001;
+    dustCloud.material.opacity = 0.052 * p.showSky;
+    const pass = Math.floor(t / 13),
+      travel = t % 13;
+    meteor.visible = travel < 2.4;
+    meteor.material.opacity =
+      p.showSky * Math.min(1, travel * 3, (2.4 - travel) * 3);
+    meteor.position.set(
+      32 - travel * 28,
+      18 - travel * 9 + 9 * Math.sin(pass * 4),
+      -31 + 7 * Math.sin(pass),
+    );
     uni.phase.value = p.rot;
     uni.spin.value = p.spin;
     uni.scale.value = p.scale;
@@ -242,21 +319,33 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
     dust.setDrawRange(0, p.count);
     for (let j = flashes.length - 1; j >= 0; j--) {
       let m = flashes[j];
-      m.scale.addScalar(dt * 2);
-      m.material.opacity -= dt * 0.55;
-      if (m.material.opacity <= 0) {
-        scene.remove(m);
-        m.material.dispose();
-        m.geometry.dispose();
-        flashes.splice(j, 1);
-      }
+      const speeds = m.userData.speeds;
+      if (speeds && dt > 0) {
+        const attr = m.geometry.attributes.position;
+        for (let i = 0; i < speeds.length; i += 3) {
+          x.fromArray(attr.array, i);
+          v.fromArray(speeds, i);
+          for (
+            let h = dt;
+            h > 0 && x.lengthSq() > p.scale * p.scale;
+            h -= 0.035
+          )
+            step(x, v, Math.min(h, 0.035), false);
+          if (x.lengthSq() <= p.scale * p.scale) x.setScalar(0);
+          x.toArray(attr.array, i);
+          v.toArray(speeds, i);
+        }
+        attr.needsUpdate = true;
+      } else if (!speeds) m.scale.addScalar(dt * 2);
+      m.material.opacity -= dt * (speeds ? 0.235 : 0.75);
+      if (m.material.opacity <= 0) retire(j);
     }
     for (let j = bodies.length - 1; j >= 0; j--) {
       let b = bodies[j],
         m = b.mesh,
         pos = m.position,
         light = b.i === 6;
-      for (let h = dt; h > 0; h -= 0.018)
+      for (let h = dt; h > 0 && pos.lengthSq() > p.scale * p.scale; h -= 0.018)
         step(pos, b.v, Math.min(h, 0.018), light);
       let r = pos.length(),
         tidal = light
@@ -276,7 +365,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
       m.scale.setScalar(b.r / Math.sqrt(stretch));
       m.scale.y = b.r * stretch;
       if (!b.broken && tidal > 1.3) {
-        burst(pos, 0xffa53b);
+        burst(pos, 0xffa53b, b);
         b.broken = true;
         m.material.transparent = true;
         m.material.depthWrite = false;
@@ -284,22 +373,43 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
       }
       if (b.broken)
         m.material.opacity = Math.max(0, m.material.opacity - dt * 1.45);
-      if (r < p.scale || r > 200) {
-        if (r < p.scale) {
+      if (r <= p.scale || r > 200) {
+        if (r <= p.scale) {
           p.absorbed++;
           burst(pos, 0xffdc97);
         }
         remove(b);
         continue;
       }
+      // Reuse the path between predictions. Keep the first vertex attached.
+      if (
+        b.nextPrediction > t &&
+        b.predictedMu === p.mu &&
+        b.predictedScale === p.scale
+      ) {
+        const attr = b.line.geometry.attributes.position;
+        if (dt > 0) {
+          attr.setXYZ(0, pos.x, pos.y, pos.z);
+          attr.addUpdateRange(0, 3);
+          attr.needsUpdate = true;
+        }
+        continue;
+      }
+      b.nextPrediction = t + (light ? 0.04 : 0.08);
+      b.predictedMu = p.mu;
+      b.predictedScale = p.scale;
       x.copy(pos);
       v.copy(b.v);
       let attr = b.line.geometry.attributes.position,
         k = 0;
       for (; k < 240 && x.length() > p.scale; k++) {
         attr.setXYZ(k, x.x, x.y, x.z);
-        step(x, v, light ? 0.05 : 0.17, light);
+        const horizon = light ? 0.05 : 0.17;
+        const substeps = x.length() < 4 * p.scale ? 5 : 2;
+        for (let n = 0; n < substeps && x.lengthSq() > p.scale * p.scale; n++)
+          step(x, v, horizon / substeps, light);
       }
+      attr.clearUpdateRanges();
       attr.needsUpdate = true;
       b.line.geometry.setDrawRange(0, k);
     }
@@ -310,6 +420,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),max(smoothstep(.84,.97,abs(n.y)),
     bodies,
     clear() {
       while (bodies.length) remove(bodies[0]);
+      while (flashes.length) retire(flashes.length - 1);
     },
   };
 }

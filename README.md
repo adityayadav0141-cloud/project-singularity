@@ -11,9 +11,9 @@ Open Singularity.html directly in a modern WebGL 2 browser. It contains Three.js
 
 ## Explore
 
-Drag to orbit, right-drag to pan, scroll or pinch to zoom. Double-click an object to follow it. Use WASD and Q/E to translate, Shift for boost, Space to pause, R to reset, F for fullscreen, C for cinematic, H for interface visibility and Escape to return to orbit. On touch screens tap the cinematic view to exit.
+Drag to orbit, right-drag to pan, scroll or pinch to zoom. Double-click an object to follow it. Use WASD and Q/E to translate, Shift for boost, Space to pause, R to reset, F for fullscreen, C for cinematic, H for interface visibility and Escape to return to orbit. Use two fingers to pan and pinch to zoom. On touch screens tap the cinematic view to exit.
 
-The Orbit menu contains the flight and physics sequences. Spawn object offers an orbital launch or a drag gesture. Drag from the starting position toward the desired velocity. The camera icon exports the canvas without the interface or audio. Select the aspect ratio before recording. Click Stop & download when finished. Recordings are held in memory until stopped. Video support and format depend on the browser.
+The Orbit menu contains the flight and physics sequences. Spawn object offers an orbital launch or a drag gesture. Drag from the starting position toward the desired velocity. The camera icon exports the canvas without the interface. Enable sound before starting a recording to include the generated soundtrack. The microphone is never used. Select the aspect ratio before recording. Click Stop & download when finished. Recordings are held in memory until stopped. Video support and format depend on the browser.
 
 ## Implementation
 
@@ -29,7 +29,8 @@ Mass uses a compressed logarithmic scene scale. The simulation runs in scaled ti
 
 ## Browser smoke test
 
-Run `npm ci` for the optional test and formatting dependencies. Run `node verify.cjs` after building. This test defaults to Windows Brave. Set BROWSER_PATH to another Chromium executable if required. It writes preview.jpg and mobile.jpg and checks for browser errors and download events.
+Run `npm ci` for the optional test and formatting dependencies. Run `npm test` with Node.js 22.12 or newer to rebuild the offline file, check orbit closure, escape, tidal breakup, absorption and cleanup, and run the browser checks. This test defaults to Windows Brave. Set BROWSER_PATH to another Chromium executable if required. It writes preview.jpg and mobile.jpg and checks for browser errors, PNG dimensions and WebM audio and video tracks.
 
 Three.js r180 is bundled under the MIT license in vendor/LICENSE.
+
 

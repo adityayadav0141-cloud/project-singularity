@@ -128,28 +128,42 @@ void main(){
  vec3 side=normalize(ray+ct*o+vec3(1e-8));
  float flatB=dist*sin(theta),b=flatB*inversesqrt(1.-1./dist);
  float shift=offset(dist,b),turn=path(b,0.).y;
+ // Correct quadrature error against the tabulated incoming trajectory.
+ // du/dphi follows from the conserved null-ray impact parameter.
+ if(dist>1.51 && b>.01 && b<255. && abs(ct)>.035){
+   float error=1./dist-path(b,shift).x;
+   shift+=clamp(error*b/abs(ct),-.035,.035);
+ }
  float shadow=dist>1.5?step(b,bc)*step(0.,ct):max(step(0.,ct),step(bc,b));
  float escapeAngle=ct>0.?shift-turn:PI-shift;
  vec3 dir=-o*cos(mix(theta,escapeAngle,lens))+side*sin(mix(theta,escapeAngle,lens));
  vec3 col=sky(dir)*(1.-shadow*showDisk)*showSky;
  float L=dot(cross(vec3(0,1,0),o),side)*b;
  float delta=abs(b-bc),width=max(.003,.54*length(vec2(dFdx(b),dFdy(b))));
- float ring=exp(-pow(delta/width,2.))*min(1.,.015/width);
+ // Integrate the line across a pixel, retaining a narrow core at export size.
+ float core=sqrt(width*width+.000026);
+ float ring=exp(-pow(delta/core,2.))*.014/core;
  float front=step(0.,ct*(dist-1.5));
- col+=front*showDisk*bright*vec3(1.,.63,.31)*(3.6*ring+.11*exp(-delta*27.))*(1.+.55*clamp(L/bc,-1.,1.));
+ float approach=clamp(L/bc,-1.,1.);
+ vec3 rim=mix(vec3(1.,.38,.105),vec3(1.,.86,.62),.5+.5*approach);
+ col+=front*showDisk*bright*rim*(3.6*ring+.13*exp(-delta*27.))*(1.+.55*approach);
  float depth=shadow>.5?dist:1.e5;
  float phi=mod(atan(-o.y,side.y)+PI,PI);
- float elevation=length(vec2(o.y,side.y));
  float grazing=1.-smoothstep(.022,.122,abs(o.y));
  for(int i=2;i>=0;i--){
    float angle=phi+float(i)*PI;
    float uFlat=sin(theta+angle)/max(.0001,flatB);
-   float uGR=path(b,ct>0.?shift+angle:shift-angle).x;
+   float pathAngle=ct>0.?shift+angle:shift-angle;
+   float uGR=path(b,pathAngle).x;
+   // Once a ray has escaped, a negative extrapolation must not wrap
+   // back onto an artificial image when lens strength is increased.
+   if(lens>=1. && (uGR<=0.||uGR>=1.||pathAngle>12.))continue;
    float u=mix(uFlat,uGR,lens);
    if(u<=0.||u>=1.|| (ct<0.&&angle>shift)|| (i>0&&(b<bc||ct<0.)))continue;
    float opacity=i==0?1.:min(1.,lens);
    opacity*=1.-grazing*(1.-smoothstep(1.22,1.57,angle));
-   vec4 c=disk(1./u,o*cos(angle)+side*sin(angle),L,opacity*1.5);
+   float incidence=abs(side.y*cos(angle)-o.y*sin(angle))*b*u*sqrt(1.-u);
+   vec4 c=disk(1./u,o*cos(angle)+side*sin(angle),L,opacity*clamp(.88/max(.08,incidence),1.1,2.6));
    if(c.a*showDisk>.35)depth=min(depth,length(o*dist-(o*cos(angle)+side*sin(angle))/u));
    col=mix(col,c.rgb,c.a*showDisk);
  }

@@ -63,12 +63,31 @@ const { chromium } = require("playwright-core"),
     await open("Capture");
     let dl = p.waitForEvent("download", { timeout: 30000 });
     await click("text=Save PNG");
-    console.log((await dl).suggestedFilename());
-    await click("text=Record video");
-    await p.waitForTimeout(1100);
-    dl = p.waitForEvent("download");
-    await click("text=Stop & download");
-    console.log((await dl).suggestedFilename());
+    const fs = require("node:fs");
+    const still = fs.readFileSync(await (await dl).path());
+    assert.equal(still.readUInt32BE(16), 3840);
+    assert.ok(still.length > 100000);
+    for (const sound of [false, true]) {
+      if (sound) await click("#audio");
+      await click("text=Record video");
+      await p.waitForSelector("#recording");
+      await p.waitForTimeout(sound ? 1100 : 150);
+      dl = p.waitForEvent("download", { timeout: 20000 });
+      await click("text=Stop & download");
+      const video = await dl,
+        bytes = fs.readFileSync(await video.path());
+      console.log(
+        video.suggestedFilename(),
+        bytes.length,
+        "bytes, sound",
+        sound,
+      );
+      assert.ok(bytes.length > 1024);
+      if (video.suggestedFilename().endsWith(".webm")) {
+        assert.ok(bytes.includes("V_VP") || bytes.includes("V_AV1"));
+        assert.equal(bytes.includes("A_OPUS"), sound);
+      }
+    }
     await key("Escape");
     await p.setViewportSize({ width: 390, height: 844 });
     await p.waitForTimeout(750);
