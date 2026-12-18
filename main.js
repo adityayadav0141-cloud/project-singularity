@@ -1,6 +1,7 @@
 import * as T from "./vendor/three.module.js";
 import { space } from "./space.js";
 import { objects, types, masses } from "./objects.js";
+import { createRogue, views, powers } from "./rogue.js";
 const $ = (s) => document.querySelector(s),
   id = (k) => $("#" + k),
   canvas = id("world"),
@@ -67,6 +68,7 @@ let preset = "Sagittarius A*",
   nearClock = 0;
 const modes = [
   "Orbit",
+  "Rogue Black Hole",
   "Auto orbit",
   "God mode",
   "Fall into black hole",
@@ -103,7 +105,12 @@ for (let b of document.querySelectorAll("[data-page]")) {
 }
 for (let k of ["pause", "reset", "full", "audio"]) id(k).innerHTML = icon(k);
 function modeLabel() {
-  $("[data-page=Experiences]").innerHTML = icon("Experiences") + mode + " ⌄";
+  const label =
+    mode === "Rogue Black Hole"
+      ? "Rogue<span class='longMode'> Black Hole</span>"
+      : mode;
+  $("[data-page=Experiences]").innerHTML =
+    icon("Experiences") + "<span>" + label + " ⌄</span>";
 }
 modeLabel();
 let ac,
@@ -167,7 +174,9 @@ id("audio").onclick = () => {
   gain.gain.setTargetAtTime(on ? p.volume : 0, ac.currentTime, 0.2);
   id("audio").innerHTML = icon(on ? "sound" : "audio");
 };
-let sim = objects(scene, cam, p, (pos, breakup) => {
+const legacy = new T.Group();
+scene.add(legacy);
+function impact(pos, breakup) {
   if (on)
     tone(
       breakup ? 215 : 112,
@@ -175,7 +184,138 @@ let sim = objects(scene, cam, p, (pos, breakup) => {
       breakup ? 0.95 : 1.75,
       T.MathUtils.clamp(pos.clone().project(cam).x, -1, 1),
     );
-});
+}
+let sim = objects(legacy, cam, p, impact),
+  rogue = null;
+const rogueMode = "Rogue Black Hole",
+  zero = new V(),
+  motion = new V(),
+  aim = new V(),
+  marker = new V();
+function setupRogue() {
+  rogue?.dispose();
+  rogue = createRogue(scene, impact);
+  legacy.visible = false;
+  document.body.classList.add("rogue");
+  id("flight").hidden = false;
+  $('[data-page="Launch"]').innerHTML = icon("Parameters") + " Flight";
+  if (paused) id("pause").click();
+  changeView(4);
+  notice("Autopilot engaged · WASDQE takes manual control");
+}
+function changeView(index) {
+  if (rogue.view === 2 && index !== 2) {
+    td = 12;
+    inertia.z = 0;
+  }
+  rogue.view = index;
+  if (index === 1) {
+    target.copy(center);
+    td = Math.max(1, d);
+  }
+  if (index === 0) {
+    td = 24;
+    tp = 0.29;
+    ty = 0.35;
+  }
+  if (index === 3) {
+    td = 56;
+    tp = 1.15;
+    ty = 0.1;
+  }
+  if (index === 5) {
+    td = 5;
+    tp = 0.28;
+  }
+  if (index === 2 || index === 5) rogue.focus ??= rogue.lock();
+}
+function toggleGravity() {
+  rogue.power = rogue.power === 1 ? rogue.lastPower || 10 : 1;
+  notice(
+    rogue.power > 1
+      ? "Fictional gravity · " + rogue.power + "×"
+      : "Standard gravity · 1×",
+  );
+  if (page === "Flight") panel(page);
+}
+id("pilot").onclick = () => (rogue.auto = !rogue.auto);
+id("view").onclick = () => changeView((rogue.view + 1) % views.length);
+id("power").onclick = toggleGravity;
+id("lock").onclick = () => {
+  const b = rogue.lock();
+  notice(b ? "Tracking " + b.name : "No surviving planets");
+};
+function fly(dt) {
+  const held = (k) => Number(!!keys["Key" + k]);
+  motion
+    .set(held("D") - held("A"), 0, held("S") - held("W"))
+    .applyAxisAngle(upAxis, yaw);
+  motion.y = held("E") - held("Q");
+  motion
+    .normalize()
+    .multiplyScalar(keys.ShiftLeft || keys.ShiftRight ? 15 : 3.4);
+  rogue.step(dt, motion);
+  const { hole, focus, view, time } = rogue;
+  if (view === 1) {
+    const axis = (k) => Number(!!keys[k]);
+    motion.set(
+      axis("ArrowRight") - axis("ArrowLeft"),
+      axis("PageUp") - axis("PageDown"),
+      axis("ArrowDown") - axis("ArrowUp"),
+    );
+    target.addScaledVector(motion.applyQuaternion(cam.quaternion), dt * 10);
+  }
+  if (view === 0) target.copy(hole.x);
+  if (view === 3) target.copy(rogue.system().x);
+  if (view === 4) {
+    const dest = rogue.stars[rogue.next];
+    aim
+      .copy(dest && !dest.dead ? dest.x : hole.x)
+      .sub(hole.x)
+      .clampLength(0, 30);
+    target.copy(hole.x).addScaledVector(aim, 0.42);
+    td = 19 + aim.length() * 0.85 + 3 * Math.sin(time * 0.38);
+    ty = 0.38 * Math.cos(time * 0.21);
+    tp = 0.27 + 0.16 * Math.sin(time * 0.27);
+  }
+  if (view === 2 || view === 5) {
+    if (!focus) {
+      changeView(0);
+      return;
+    }
+    target.copy(focus.x);
+    if (view === 2) {
+      // Follow the local horizon in the planet frame. Compute the
+      // ellipsoid radius along the chosen surface normal as tides grow.
+      aim.subVectors(hole.x, focus.x).normalize();
+      marker.copy(upAxis).addScaledVector(aim, -aim.y).normalize();
+      if (marker.lengthSq() < 0.01) marker.set(1, 0, 0);
+      marker.addScaledVector(aim, -0.065).normalize();
+      const stretch = 1 + 1.8 * (focus.tide || 0);
+      const axis = motion.copy(upAxis).applyQuaternion(focus.mesh.quaternion);
+      const dot = marker.dot(axis);
+      // Ellipsoid support point for the requested normal, not a radial
+      // intersection. They differ appreciably on a stretched planet.
+      const support = Math.sqrt(
+        (1 - dot * dot) / stretch + dot * dot * stretch * stretch,
+      );
+      surfaceEye
+        .copy(marker)
+        .divideScalar(stretch)
+        .addScaledVector(axis, dot * (stretch * stretch - 1 / stretch))
+        .multiplyScalar(focus.r / support)
+        .add(focus.x)
+        .addScaledVector(marker, 0.045 * focus.r);
+      target.copy(surfaceEye).addScaledVector(aim, 0.12);
+      td = 0.12;
+      ty = Math.atan2(-aim.x, -aim.z);
+      tp = Math.asin(-aim.y);
+    }
+  }
+}
+const upAxis = new V(0, 1, 0),
+  surfaceEye = new V();
+let surfaceMix = 0;
 let yaw = 0,
   pitch = 0.105,
   d = 22,
@@ -219,6 +359,18 @@ function choose(m) {
   panel("");
   age = 0;
   following = null;
+  if (rogue && m !== rogueMode) {
+    rogue.dispose();
+    rogue = null;
+    legacy.visible = true;
+    document.body.classList.remove("rogue");
+    id("flight").hidden = id("reticle").hidden = true;
+    $('[data-page="Launch"]').innerHTML = icon("Launch") + "Spawn object";
+    target.setScalar(0);
+    td = 22;
+    ty = 0;
+    tp = 0.105;
+  }
   if (mode === "Free exploration" && m !== mode && td === 0.05) {
     td = 22;
     target
@@ -227,6 +379,7 @@ function choose(m) {
   }
   mode = m;
   modeLabel();
+  if (m === rogueMode) setupRogue();
   if (m === "God mode") panel("Parameters");
   if (m === "Cinematic") {
     target.setScalar(0);
@@ -302,9 +455,11 @@ const fmt = (n) =>
     maximumFractionDigits: 4,
   });
 function stats() {
-  let mass = 10 ** p.mass,
+  let mass = rogue?.hole.mass ?? 10 ** p.mass,
     rs = (2 * 6.6743e-11 * mass * 1.98847e30) / 299792458 ** 2 / 1000,
-    r = cam.position.length() / p.scale;
+    r =
+      cam.position.distanceTo(rogue?.hole.x ?? zero) /
+      (rogue?.hole.r ?? p.scale);
   let km = (x) => fmt(x) + " km";
   let a = {
     Mass: mass.toExponential(2).replace("e+", " × 10^") + " M☉",
@@ -320,7 +475,7 @@ function stats() {
     "Circular speed (Newtonian)": fmt(299792 / Math.sqrt(2 * r)) + " km/s",
     "Escape speed": fmt(299792 / Math.sqrt(r)) + " km/s",
     "Disk temperature": fmt(p.temp * 10000) + " K",
-    Absorbed: p.absorbed,
+    Absorbed: rogue ? rogue.suns + rogue.planets : p.absorbed,
     Elapsed: p.t.toFixed(1) + " s",
   };
 }
@@ -330,6 +485,7 @@ const rows = (a, n = 20) =>
     .map(([k, v]) => "<div>" + k + "<span>" + v + "</span></div>")
     .join("");
 function panel(which) {
+  if (rogue && which === "Launch") which = page === "Flight" ? "" : "Flight";
   const changing = page && which && page !== which;
   page = which;
   let box = id("contents");
@@ -364,7 +520,10 @@ function panel(which) {
   function select(arr, val, fn) {
     let e = el("select", arr.map((x) => "<option>" + x + "</option>").join(""));
     e.value = val;
-    e.onchange = () => fn(e.value, e.selectedIndex);
+    e.onchange = () => {
+      fn(e.value, e.selectedIndex);
+      if (rogue) e.blur();
+    };
   }
   function range(k, title, min, max, step = 0.01, format = (x) => x) {
     let l = el("label", title + "<output></output>"),
@@ -381,24 +540,54 @@ function panel(which) {
         gain.gain.setTargetAtTime(p.volume, ac.currentTime, 0.1);
     };
   }
-  if (page === "Parameters") {
-    select(Object.keys(presets), preset, (k) => {
-      preset = k;
-      let [m, s, t] = presets[k];
-      p.mass = Math.log10(m);
-      p.spin = s;
-      p.temp = t;
-      panel(page);
-    });
-    el("h4", "PHYSICAL INPUTS");
-    range(
-      "mass",
-      "Mass",
-      0.48,
-      11,
-      0.001,
-      (x) => (10 ** x).toExponential(2) + " M☉",
+  function powerSelector() {
+    const choices = powers.map((n) =>
+      n === 1 ? "1× · Standard" : "Fictional · " + n + "×",
     );
+    select(choices, choices[powers.indexOf(rogue.power)], (_, i) => {
+      rogue.power = powers[i];
+      if (i) rogue.lastPower = rogue.power;
+    });
+  }
+  if (page === "Flight") {
+    el("h4", "ROGUE BLACK HOLE");
+    select(views, views[rogue.view], (_, i) => changeView(i));
+    powerSelector();
+    button("Toggle autopilot", () => id("pilot").click());
+    button("Target nearest planet", () => id("lock").click());
+    button("Restart demonstration", () => choose(rogueMode));
+    button("Return to orbit", reset);
+    el(
+      "p",
+      "WASD thrust · Q/E descend and ascend · Shift boosts · Space pauses · T targets · V changes view · G toggles extreme gravity. Fly the free camera with arrows and Page Up/Down or right drag to pan. Release thrust to coast.",
+    );
+    el(
+      "p",
+      "Four systems · 24 planets. Mass is in solar masses. Length (u) and time are scaled for play. The 1× model uses softened Newtonian gravity. Higher multipliers are fictional.",
+    );
+    el("div", "").id = "flightStats";
+  }
+  if (page === "Parameters") {
+    if (rogue) powerSelector();
+    else {
+      select(Object.keys(presets), preset, (k) => {
+        preset = k;
+        let [m, s, t] = presets[k];
+        p.mass = Math.log10(m);
+        p.spin = s;
+        p.temp = t;
+        panel(page);
+      });
+      el("h4", "PHYSICAL INPUTS");
+      range(
+        "mass",
+        "Mass",
+        0.48,
+        11,
+        0.001,
+        (x) => (10 ** x).toExponential(2) + " M☉",
+      );
+    }
     range("spin", "Spin", 0, 0.998, 0.001);
     range(
       "temp",
@@ -409,7 +598,7 @@ function panel(which) {
       (x) => Math.round(x * 10000) + " K",
     );
     el("h4", "SIMULATION");
-    range("gravity", "Gravity", 0, 4);
+    if (!rogue) range("gravity", "Gravity", 0, 4);
     range("rate", "Time scale", 0.05, 5, 0.05);
     el("h4", "ARTISTIC CONTROLS");
     for (let [k, s, max] of [
@@ -422,7 +611,7 @@ function panel(which) {
       ["exposure", "Exposure", 3],
     ])
       range(k, s, 0, max);
-    range("count", "Particles", 0, 30000, 100);
+    range("count", rogue ? "Debris budget" : "Particles", 0, 30000, 100);
     range("fov", "Field of view", 20, 95, 1);
     button("Magnetic field · " + (p.field ? "On" : "Off"), () => {
       p.field = 1 - p.field;
@@ -479,7 +668,12 @@ function panel(which) {
       "<summary>Model and limitations</summary><p>Rₛ = 2GM/c². Radii and stationary clock rates use Schwarzschild geometry. Spin alters plasma rotation and the inner edge only. Rays use a precomputed null orbit equation with approximate finite camera offset. The disk is a thin emitting sheet with turbulent opacity, approximate Doppler shift and artistic color temperature. Near-horizon views are cinematic.</p><p>Mass is compressed logarithmically for display. Test bodies use scaled Newtonian gravity and velocity Verlet. Mass influences illustrative tidal breakup only. Light tracers use transverse deflection. Foreground meshes are unlensed. Clocks compare stationary observers at 3 Rₛ and your position. Audio is synthesized.</p>",
     );
   }
-  if (page === "Controls")
+  if (rogue && page === "Controls")
+    el(
+      "p",
+      "WASD + Q/E thrust the hole · Shift boosts · T targets · V changes view · G toggles fictional gravity. Use Flight for settings. Right drag pans the free camera. Space pauses · R exits · F toggles fullscreen · H hides the interface.",
+    );
+  else if (page === "Controls")
     el(
       "p",
       "Drag to orbit or look around<br>Right drag to pan · Scroll or pinch to zoom<br>Double-click a body to track it<br><br>W A S D &nbsp; Move<br>Q E &nbsp; Down / up<br>Shift &nbsp; Boost<br>Space &nbsp; Pause<br>R &nbsp; Reset camera<br>F &nbsp; Fullscreen<br>H &nbsp; Toggle interface<br>C &nbsp; Cinematic<br>Esc &nbsp; Exit mode<br><br>Sound volume and quality are under Parameters.",
@@ -582,6 +776,7 @@ let pointers = new Map(),
   tapEligible = false,
   prevTap = 0;
 function pan(dx, dy) {
+  if (rogue && rogue.view !== 1) changeView(1);
   following = null;
   const distance = mode === "Free exploration" ? 12 : d;
   const units =
@@ -636,6 +831,7 @@ canvas.onpointermove = (e) => {
   } else if (e.buttons === 2) {
     pan(dx, dy);
   } else {
+    if (rogue && (rogue.view === 4 || rogue.view === 2)) changeView(0);
     ty -= dx * 0.005;
     tp = T.MathUtils.clamp(tp + dy * 0.005, -1.55, 1.55);
   }
@@ -673,6 +869,17 @@ canvas.onpointercancel = (e) => {
   id("aim").hidden = true;
 };
 canvas.ondblclick = (e) => {
+  if (rogue) {
+    pick(e);
+    const hit = picker.intersectObjects(
+      rogue.bodies.filter((b) => b.mesh?.visible).map((b) => b.mesh),
+    )[0];
+    if (hit) {
+      rogue.focus = rogue.bodies.find((b) => b.mesh === hit.object);
+      changeView(5);
+    } else changeView(0);
+    return;
+  }
   if (mode === "Free exploration") choose("Orbit");
   pick(e);
   following = picker.intersectObjects(sim.bodies.map((b) => b.mesh))[0]?.object;
@@ -680,6 +887,10 @@ canvas.ondblclick = (e) => {
   td = following ? 4 : 14;
 };
 canvas.onwheel = (e) => {
+  if (rogue && rogue.view === 4) {
+    rogue.view = 0;
+    td = d;
+  }
   if (mode === "Free exploration")
     target.addScaledVector(cam.getWorldDirection(new V()), -e.deltaY * 0.015);
   else td = T.MathUtils.clamp(td * Math.exp(e.deltaY * 0.001), 1, 150);
@@ -688,6 +899,11 @@ window.onkeydown = (e) => {
   if (e.repeat || (e.target.tagName === "SELECT" && e.code !== "Escape"))
     return;
   keys[e.code] = true;
+  if (rogue) {
+    if (e.code === "KeyT") id("lock").click();
+    if (e.code === "KeyG") toggleGravity();
+    if (e.code === "KeyV") id("view").click();
+  }
   if (e.code === "Space") {
     e.preventDefault();
     id("pause").click();
@@ -701,7 +917,8 @@ window.onkeydown = (e) => {
     if (hidden) hide();
     panel("");
     launch = false;
-    choose("Orbit");
+    if (rogue) reset();
+    else choose("Orbit");
   }
 };
 window.onkeyup = (e) => (keys[e.code] = false);
@@ -755,11 +972,16 @@ const basis = new T.Matrix3(),
   eye = new V();
 function draw() {
   p.basis = basis.setFromMatrix4(cam.matrixWorld);
-  p.eye = eye.copy(cam.position).divideScalar(p.scale);
+  const scale = rogue?.hole.r ?? p.scale;
+  p.eye = eye
+    .copy(cam.position)
+    .sub(rogue?.hole.x ?? zero)
+    .divideScalar(scale);
   p.aspect = cam.aspect;
   render(cam, {
     ...p,
-    sceneScale: p.scale,
+    sceneScale: scale,
+    bright: rogue ? p.bright * (0.56 + rogue.flash) : p.bright,
     fov: Math.tan((cam.fov * Math.PI) / 360),
   });
 }
@@ -771,6 +993,54 @@ function telemetry() {
   id("name").textContent = preset;
   let a = stats();
   id("readings").innerHTML = rows(a, 4);
+  if (rogue) {
+    const { hole, auto, power, view, focus } = rogue,
+      nearest = rogue.nearest();
+    const vector = (v) =>
+      v
+        .toArray()
+        .map((n) => (Math.abs(n) < 0.05 ? "0.0" : n.toFixed(1)))
+        .join(" ");
+    const metrics = {
+      Mass: hole.mass.toFixed(6) + " M☉",
+      Speed: hole.v.length().toFixed(2) + " u/s",
+      "Heading XYZ": vector(aim.copy(hole.v).normalize()),
+      Distance: rogue.distance.toFixed(2) + " u",
+      "Planets / stars": rogue.planets + " / " + rogue.suns + " consumed",
+      "Systems disrupted": rogue.disrupted.size + " / 4",
+      Absorbed: (hole.mass - 10).toFixed(7) + " M☉",
+      "Nearest planet": nearest
+        ? nearest.x.distanceTo(hole.x).toFixed(2) + " u"
+        : "None",
+      Gravity: power === 1 ? "1× standard" : power + "× fictional",
+      "Position XYZ": vector(hole.x),
+    };
+    id("name").textContent = "Rogue Black Hole";
+    id("readings").innerHTML = rows(metrics);
+    if (id("flightStats")) id("flightStats").innerHTML = rows(metrics);
+    id("pilot").textContent = auto ? "● Autopilot" : "Manual";
+    id("view").textContent = "V · " + views[view];
+    id("power").textContent =
+      "G · " + power + "×" + (power > 1 ? " fictional" : "");
+    id("power").classList.toggle("on", power > 1);
+    const mark = id("reticle");
+    mark.hidden = true;
+    if (focus && view !== 2) {
+      marker.copy(focus.x).project(cam);
+      if (
+        Math.abs(marker.x) < 0.95 &&
+        Math.abs(marker.y) < 0.9 &&
+        Math.abs(marker.z) < 1
+      ) {
+        const rect = canvas.getBoundingClientRect();
+        mark.hidden = false;
+        mark.style.left = rect.left + (1 + marker.x) * rect.width * 0.5 + "px";
+        mark.style.top = rect.top + (1 - marker.y) * rect.height * 0.5 + "px";
+        mark.firstChild.textContent =
+          focus.name + " · " + focus.x.distanceTo(hole.x).toFixed(1) + " u";
+      }
+    }
+  }
   if (id("science")) id("science").innerHTML = rows(a);
   id("time").textContent =
     "T+ " + new Date(p.t * 1000).toISOString().slice(11, 19);
@@ -847,11 +1117,15 @@ function tick(now) {
   }
   if (following?.parent) target.copy(following.position);
   let key = (k) => +!!keys["Key" + k];
-  target.add(
-    new V(key("D") - key("A"), key("E") - key("Q"), key("S") - key("W"))
-      .applyQuaternion(cam.quaternion)
-      .multiplyScalar(real * (keys.ShiftLeft ? 16 : 3)),
-  );
+  if (rogue) {
+    fly(dt);
+    rogue.draw(p.count);
+  } else
+    target.add(
+      new V(key("D") - key("A"), key("E") - key("Q"), key("S") - key("W"))
+        .applyQuaternion(cam.quaternion)
+        .multiplyScalar(real * (keys.ShiftLeft ? 16 : 3)),
+    );
   td = T.MathUtils.clamp(td, 0.05, 150);
   let ease = 1 - Math.exp(-real * 7);
   const travel = ["Flyby", "Cinematic", "Fall into black hole"].includes(mode);
@@ -866,12 +1140,23 @@ function tick(now) {
   cam.position
     .setFromSphericalCoords(radius, Math.PI / 2 - pitch, yaw)
     .add(center);
+  surfaceMix = rogue?.view === 2 ? Math.min(1, surfaceMix + real * 1.5) : 0;
+  if (surfaceMix > 0) {
+    const blend = T.MathUtils.smootherstep(surfaceMix, 0, 1);
+    cam.position.lerp(surfaceEye, blend);
+    center.lerp(target, blend);
+  }
   cam.lookAt(center);
   cam.rotateZ(-0.114 + 0.044 * Math.tanh(inertia.x * 1.4));
-  cam.fov = Math.max(p.fov, Math.min(88, p.fov / Math.min(1, cam.aspect)));
+  cam.fov = Math.max(
+    p.fov,
+    Math.min(88, p.fov / Math.min(1, cam.aspect)),
+    surfaceMix * 70,
+  );
   cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
-  let dist = cam.position.length() / p.scale;
+  let dist =
+    cam.position.distanceTo(rogue?.hole.x ?? zero) / (rogue?.hole.r ?? p.scale);
   nearClock += dt * Math.sqrt(Math.max(0, 1 - 1 / dist));
   if (rumble && on)
     rumble.frequency.setTargetAtTime(
@@ -885,7 +1170,7 @@ function tick(now) {
       ac.currentTime,
       0.3,
     );
-  sim.update(dt, p.t);
+  if (!rogue) sim.update(dt, p.t);
   draw();
   if (now - ui > 120) {
     telemetry();
@@ -908,5 +1193,9 @@ function tick(now) {
     }
   }
   requestAnimationFrame(tick);
+}
+if (new URLSearchParams(location.search).get("mode") === "rogue") {
+  id("skip").click();
+  choose(rogueMode);
 }
 requestAnimationFrame(tick);

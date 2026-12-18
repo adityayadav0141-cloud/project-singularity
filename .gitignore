@@ -2,5 +2,6 @@ node_modules/
 *.zip
 mobile.jpg
 preview.jpg
+rogue-*.jpg
 .env*
 *.log

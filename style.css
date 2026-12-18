@@ -516,3 +516,116 @@ article h3 {
   border-left: none;
   border-bottom: none;
 }
+@media (max-width: 540px) {
+  .longMode {
+    display: none;
+  }
+  .rogue #dock button:first-child {
+    white-space: nowrap;
+  }
+}
+#flight {
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  transform: translateX(-50%);
+  display: flex;
+  white-space: nowrap;
+  background: #080b10c7;
+  border: 1px solid #ffffff24;
+  border-radius: 12px;
+  padding: 4px;
+  backdrop-filter: blur(12px);
+}
+#flight button {
+  font-size: 12px;
+  padding: 9px 13px;
+}
+#pilot {
+  color: var(--gold);
+}
+#flightStats div {
+  display: flex;
+  justify-content: space-between;
+  color: #baa;
+  margin: 7px 0;
+  font: 12px monospace;
+}
+#flightStats span {
+  color: white;
+}
+#reticle {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  border: 1px solid #ffce8baa;
+  border-radius: 50%;
+  box-shadow: 0 0 10px #ffb57018;
+  transition:
+    top 0.12s linear,
+    left 0.12s linear;
+}
+#reticle span {
+  position: absolute;
+  left: 35px;
+  top: 6px;
+  padding: 3px 6px;
+  background: #080a10ae;
+  color: #ffdaa2;
+  font: 11px monospace;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+.rogue section {
+  background: linear-gradient(90deg, #04070bc4, #05080e75);
+  padding: 14px 16px;
+  width: 285px;
+  border-left: 1px solid #ffbe7166;
+  border-radius: 4px;
+}
+.rogue section div div {
+  margin-top: 6px;
+}
+.rogue #dock button:first-child {
+  font-size: 12px;
+}
+.rogue #toast {
+  top: 20%;
+}
+@media (max-width: 950px) {
+  .rogue section {
+    font-size: 10px;
+    width: 224px;
+    padding: 8px;
+  }
+  .rogue section div div {
+    margin-top: 4px;
+  }
+  #flight button {
+    font-size: 10px;
+    padding: 7px 5px;
+  }
+}
+@media (max-width: 540px) {
+  #flight {
+    top: 9%;
+    width: 94%;
+    justify-content: space-around;
+    flex-wrap: wrap;
+  }
+  .rogue section div div:nth-child(n + 5) {
+    display: none;
+  }
+  .rogue #dock button {
+    padding: 0 4px;
+  }
+  #reticle span {
+    left: 0;
+    top: 34px;
+  }
+  .rogue #toast {
+    top: 18%;
+  }
+}

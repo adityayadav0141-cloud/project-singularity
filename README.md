@@ -34,3 +34,17 @@ Run `npm ci` for the optional test and formatting dependencies. Run `npm test` w
 Three.js r180 is bundled under the MIT license in vendor/LICENSE.
 
 
+
+## Rogue Black Hole
+
+Choose **Orbit → Rogue Black Hole**, or open http://127.0.0.1:8743/?mode=rogue after starting the server. The offline HTML has the same mode menu. The encounter starts with autopilot and the Destruction camera. Open Flight to select a camera, change the gravity multiplier, view telemetry or restart.
+
+- WASD applies horizontal thrust relative to the camera heading. Q/E thrust down/up. Shift boosts. Release to coast. Any thrust disengages autopilot. Use the top flight bar to resume it.
+- Space pauses simulation. T targets the nearest surviving planet. V cycles Follow, Free camera, Planet surface, System overview, Destruction and Planet tracking. Right drag pans the free camera. Arrows and Page Up/Down move the camera independently. Double-click a visible body to track it.
+- G toggles the most recently selected fictional multiplier (initially 10×). Flight offers 1×, 5×, 10×, 50×, 100× and 1000×. R returns to the original orbit simulator.
+- The gravity solver uses softened Newtonian pair forces and velocity Verlet in a seeded, compressed world. The pilot supplies external thrust. Position and distance use simulation units (u). Mass uses solar masses. Absorption combines momentum and mass, with horizon radius proportional to mass. The 1× setting is a scaled model. Higher settings amplify both sides of black-hole interactions as a fictional effect.
+- Four systems contain 24 planets, eight moons, eight comets and 2,400 massless belt tracers. Tracers react to their host and the black hole. The disruption counter counts systems with a tidal breakup. A broken body's center of mass continues on its trajectory until capture or escape. Pooled shader particles illustrate the luminous stream and are not independently gravitating fragments. The debris budget is split into thirds per burst with up to twelve simultaneous bursts.
+- The shader evaluates a static Schwarzschild field relative to the moving center each frame. Foreground planet meshes are depth-tested but do not trace curved light paths. Sizes, tidal thresholds, field strength and time are compressed for visibility. The surface camera is a near-surface viewpoint, without terrain collision or landing physics.
+
+The npm test suite includes rogue-test.mjs for numerical checks and rogue-browser.cjs for interaction and visual checks. Set BROWSER_PATH to your Chromium executable if needed.
+
